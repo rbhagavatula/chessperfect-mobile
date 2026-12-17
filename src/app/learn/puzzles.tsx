@@ -1,3 +1,4 @@
+import { puzzleSubmission } from '@/lib/puzzle-submission';
 import { Chess, type Square } from 'chess.js';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, type Href } from 'expo-router';
@@ -40,7 +41,7 @@ import {
 import { restoreSession } from '@/lib/session';
 
 type SolutionNode = { children: SolutionNode[]; move?: string };
-type PickerKind = 'category' | 'difficulty' | null;
+type PickerKind = 'category' | 'difficulty' | 'promotion' | null;
 
 const difficulties: PuzzleDifficultyMode[] = ['ANY', 'EASY', 'NORMAL', 'HARD', 'HARDEST', 'PROGRESSIVE'];
 const categories = [
@@ -173,8 +174,10 @@ export default function PuzzlesScreen() {
   const accessTokenRef = useRef<string | undefined>(undefined);
   const engineSequenceRef = useRef(0);
   const seenPuzzleIdsRef = useRef<number[]>([]);
-  const [difficulty, setDifficulty] = useState<PuzzleDifficultyMode>('ANY');
+  const [difficulty, setDifficulty] = useState<PuzzleDifficultyMode>('PROGRESSIVE');
   const [category, setCategory] = useState('RANDOM');
+  const [promotion, setPromotion] = useState<'q'|'r'|'b'|'n'>('q');
+  const promotionNames: Record<string,string> = {q:'Queen',r:'Rook',b:'Bishop',n:'Knight'};
   const [selected, setSelected] = useState<PuzzleDetail | null>(null);
   const [rating, setRating] = useState<PlayerPuzzleRating | null>(null);
   const [boardFen, setBoardFen] = useState('');
@@ -240,7 +243,7 @@ export default function PuzzlesScreen() {
   }, [category, difficulty]);
 
   function selectPuzzle(puzzle: PuzzleDetail | null) {
-    if (puzzle && puzzle.id > 0 && !seenPuzzleIdsRef.current.includes(puzzle.id)) {
+    if (puzzle && Number.isSafeInteger(puzzle.id) && puzzle.id !== 0 && !seenPuzzleIdsRef.current.includes(puzzle.id)) {
       seenPuzzleIdsRef.current = [...seenPuzzleIdsRef.current, puzzle.id].slice(-50);
     }
     setSelected(puzzle);
@@ -263,7 +266,7 @@ export default function PuzzlesScreen() {
 
   useEffect(() => {
     const sequence = ++engineSequenceRef.current;
-    if (!selected || !boardFen || submitting || solved || solutionRevealed || !accessTokenRef.current) {
+    if (!selected || ["LICHESS_API","LICHESS_PUZZLE"].includes(selected.sourceKind || "") || !boardFen || submitting || solved || solutionRevealed || !accessTokenRef.current) {
       setEngineMoves([]);
       return;
     }
@@ -306,22 +309,18 @@ export default function PuzzlesScreen() {
     setFeedback(`${sideLabel(selected.sideToMove)} to move. Puzzle reset.`);
   }
 
-  async function finishAttempt(resultOverride: boolean | null, submittedMove: string, customFeedback?: string) {
+  async function finishAttempt(resultOverride: boolean | null, submittedMove: string, customFeedback?: string, submittedLine: string[] = solutionPath) {
     if (!selected) return;
     setSubmitting(true);
     try {
-      const result = await submitPuzzleAttempt(selected.id, {
-        submittedMoveUci: submittedMove,
-        firstAttempt: attemptCount === 0,
-        ...(resultOverride === null ? {} : { solved: resultOverride }),
-      });
+      const result = await submitPuzzleAttempt(selected.id, puzzleSubmission(submittedMove, submittedLine, attemptCount === 0, resultOverride));
       setAttemptCount((value) => value + 1);
       setRating({
-        attemptsCount: (rating?.attemptsCount ?? 0) + 1,
+        attemptsCount: (rating?.attemptsCount ?? 0) + (result.firstAttempt ? 1 : 0),
         bestStreak: result.bestStreak,
         currentStreak: result.currentStreak,
         rating: result.playerRatingAfter,
-        solvedCount: (rating?.solvedCount ?? 0) + (result.solved ? 1 : 0),
+        solvedCount: (rating?.solvedCount ?? 0) + (result.firstAttempt && result.solved ? 1 : 0),
       });
       setSolved(result.solved);
       setAttemptFinished(true);
@@ -330,10 +329,11 @@ export default function PuzzlesScreen() {
       setFeedback(customFeedback ?? (result.ratedAsCorrect
         ? 'Correct on the first attempt.'
         : result.solved ? 'Puzzle solved.' : 'Not quite. Try a hint, reset the board, or view the solution.'));
-    } catch {
+    } catch (error) {
+      setSolutionPath([]);setFirstSubmittedMove('');setSelectedSquare(null);
       setBoardFen(selected.fen);
       setLastMove(null);
-      setFeedback('Unable to submit this move. Please try again.');
+      setFeedback(error instanceof Error ? error.message : 'Unable to submit this move. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -343,7 +343,7 @@ export default function PuzzlesScreen() {
     if (!selected || !game || submitting || attemptFinished || solutionRevealed) return;
     const next = new Chess(boardFen);
     let applied;
-    try { applied = next.move({ from, to, promotion: 'q' }); } catch { applied = null; }
+    try { applied = next.move({ from, to, promotion }); } catch { applied = null; }
     if (!applied) {
       setSelectedSquare(null);
       setFeedback('That move is not legal in this position.');
@@ -353,24 +353,27 @@ export default function PuzzlesScreen() {
     const firstMove = firstSubmittedMove || submittedMove;
     const matchingBranch = solutionNode.children.find((child) => child.move === submittedMove);
     const hasStoredBranches = solutionNode.children.length > 0;
-    const engineAccepts = hasStoredBranches && !matchingBranch && engineMoves.includes(submittedMove);
+    const engineAccepts = !["LICHESS_API","LICHESS_PUZZLE"].includes(selected.sourceKind || "") && hasStoredBranches && !matchingBranch && engineMoves.includes(submittedMove);
     setBoardFen(next.fen());
     setLastMove({ from: applied.from, to: applied.to });
     setSelectedSquare(null);
     setFirstSubmittedMove(firstMove);
 
+    if (["LICHESS_API","LICHESS_PUZZLE"].includes(selected.sourceKind || "") && next.isCheckmate()) {
+      await finishAttempt(true, firstMove, undefined, [...solutionPath, submittedMove]);return;
+    }
     if (!hasStoredBranches) {
       setFeedback('Submitted. Checking the solution...');
-      await finishAttempt(null, firstMove);
+      await finishAttempt(null, firstMove, undefined, [...solutionPath, submittedMove]);
       return;
     }
     if (!matchingBranch && !engineAccepts) {
       setFeedback('That move is not part of the solution line.');
-      await finishAttempt(false, firstMove);
+      await finishAttempt(false, firstMove, undefined, [...solutionPath, submittedMove]);
       return;
     }
     if (engineAccepts) {
-      await finishAttempt(true, firstMove, 'Engine accepts this move. Puzzle solved through an alternate line.');
+      await finishAttempt(true, firstMove, 'Engine accepts this move. Puzzle solved through an alternate line.', [...solutionPath, submittedMove]);
       return;
     }
 
@@ -397,7 +400,7 @@ export default function PuzzlesScreen() {
     setBoardFen(next.fen());
     setSolutionPath((path) => [...path, ...nextPath]);
     if (!nextNode?.children.length) {
-      await finishAttempt(true, firstMove);
+      await finishAttempt(true, firstMove, undefined, [...solutionPath, ...nextPath]);
       return;
     }
     setFeedback('Correct. Continue with the next move.');
@@ -498,8 +501,8 @@ export default function PuzzlesScreen() {
     void saveChessPreferences({ boardTheme, pieceTheme: next }, accessTokenRef.current);
   }
 
-  const pickerOptions = picker === 'category' ? categories : difficulties;
-  const selectedPickerValue = picker === 'category' ? category : difficulty;
+  const pickerOptions = picker === 'category' ? categories : picker === 'promotion' ? ['q','r','b','n'] : difficulties;
+  const selectedPickerValue = picker === 'category' ? category : picker === 'promotion' ? promotion : difficulty;
 
   return (
     <LinearGradient colors={['#06111c', '#160f0b', '#05090d']} style={styles.background}>
@@ -634,7 +637,7 @@ export default function PuzzlesScreen() {
           ) : (
             <View style={styles.statePanel}>
               <Text style={styles.stateTitle}>{loadError ? 'The puzzle chamber is unavailable' : 'No puzzles found'}</Text>
-              <Text style={styles.stateText}>{loadError ?? 'No beta puzzles have been generated for these filters yet.'}</Text>
+              <Text style={styles.stateText}>{loadError ?? 'Puzzles load from Lichess on demand. Try again or choose another filter.'}</Text>
             </View>
           )}
         </ScrollView>
@@ -699,6 +702,7 @@ export default function PuzzlesScreen() {
                 }}
                 value={titleCase(difficulty)}
               />
+              <FilterButton label="PROMOTION" value={promotionNames[promotion]} onPress={() => {setPuzzleSettingsOpen(false);setPicker('promotion');}} />
             </View>
             <Pressable onPress={() => setPuzzleSettingsOpen(false)} style={styles.modalCancelButton}>
               <Text style={styles.modalCancelText}>Done</Text>
@@ -710,7 +714,7 @@ export default function PuzzlesScreen() {
       <Modal animationType="fade" onRequestClose={() => setPicker(null)} transparent visible={picker !== null}>
         <Pressable onPress={() => setPicker(null)} style={styles.modalBackdrop}>
           <Pressable style={styles.pickerPanel}>
-            <Text style={styles.pickerTitle}>Choose {picker === 'category' ? 'Category' : 'Difficulty'}</Text>
+            <Text style={styles.pickerTitle}>Choose {picker === 'category' ? 'Category' : picker === 'promotion' ? 'Promotion' : 'Difficulty'}</Text>
             <ScrollView style={styles.pickerScroll}>
               {pickerOptions.map((option) => (
                 <Pressable
@@ -720,6 +724,7 @@ export default function PuzzlesScreen() {
                       setPicker(null);
                       return;
                     }
+                    if(picker === 'promotion'){setPromotion(option as 'q'|'r'|'b'|'n');setPicker(null);return;}
                     setLoading(true);
                     setLoadError(null);
                     if (picker === 'category') setCategory(option);
@@ -727,7 +732,7 @@ export default function PuzzlesScreen() {
                     setPicker(null);
                   }}
                   style={[styles.pickerOption, selectedPickerValue === option && styles.pickerOptionSelected]}>
-                  <Text style={[styles.pickerOptionText, selectedPickerValue === option && styles.pickerOptionTextSelected]}>{titleCase(option)}</Text>
+                  <Text style={[styles.pickerOptionText, selectedPickerValue === option && styles.pickerOptionTextSelected]}>{picker === 'promotion' ? promotionNames[option] : titleCase(option)}</Text>
                 </Pressable>
               ))}
             </ScrollView>
