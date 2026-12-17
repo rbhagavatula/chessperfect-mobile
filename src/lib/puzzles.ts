@@ -21,6 +21,7 @@ export type PuzzleSummary = {
   sideToMove: string;
   solvedCount: number;
   sourceLabel: string;
+  sourceKind?: "LOCAL" | "LICHESS_API" | "LICHESS_PUZZLE";
   themes: string[];
   title: string;
 };
@@ -98,10 +99,11 @@ export async function fetchNextPuzzle(params: {
   excludePuzzleIds?: number[];
 }) {
   const query = new URLSearchParams();
+  query.set('clientProtocol', '2');
   query.set('category', params.category || 'RANDOM');
-  query.set('difficulty', params.difficulty || 'ANY');
+  query.set('difficulty', params.difficulty || 'PROGRESSIVE');
   (params.excludePuzzleIds ?? []).forEach((puzzleId) => {
-    if (Number.isFinite(puzzleId) && puzzleId > 0) {
+    if (Number.isSafeInteger(puzzleId) && puzzleId !== 0) {
       query.append('excludePuzzleId', String(puzzleId));
     }
   });
@@ -120,7 +122,7 @@ export async function fetchMyPuzzleRating() {
 
 export async function submitPuzzleAttempt(
   puzzleId: number,
-  input: { firstAttempt: boolean; solved?: boolean; solveTimeMs?: number; submittedMoveUci: string },
+  input: { firstAttempt: boolean; solved?: boolean; solveTimeMs?: number; submittedMoveUci: string; submittedLine: string[] },
 ) {
   const session = await restoreSession();
   if (!session) throw new Error('AUTH_REQUIRED');
