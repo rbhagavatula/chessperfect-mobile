@@ -736,7 +736,7 @@ export default function PuzzlesScreen() {
                     setPicker(null);
                   }}
                   style={[styles.pickerOption, selectedPickerValue === option && styles.pickerOptionSelected]}>
-                  <Text style={[styles.pickerOptionText, selectedPickerValue === option && styles.pickerOptionTextSelected]}>{picker === 'promotion' ? promotionNames[option] : titleCase(option)}{picker === 'category' && unavailableCategories.has(option) ? ' — Unavailable from Lichess' : ''}</Text>
+                  <Text style={[styles.pickerOptionText, selectedPickerValue === option && styles.pickerOptionTextSelected]}>{picker === 'promotion' ? promotionNames[option] : titleCase(option)}{picker === 'category' && unavailableCategories.has(option) ? ' - Unavailable from Lichess' : ''}</Text>
                 </Pressable>
               ))}
             </ScrollView>
