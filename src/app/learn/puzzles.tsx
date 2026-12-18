@@ -63,6 +63,8 @@ const categories = [
   'ENDGAME',
 ];
 
+const unavailableCategories = new Set(['FAVOURABLE_EXCHANGE', 'OUTPOST', 'PLAY_ON_7TH_RANK', 'ISOLATED_PAWN_STRUCTURE']);
+
 function titleCase(value: string) {
   return value
     .replace(/_/g, ' ')
@@ -719,6 +721,8 @@ export default function PuzzlesScreen() {
               {pickerOptions.map((option) => (
                 <Pressable
                   key={option}
+                  disabled={picker === 'category' && unavailableCategories.has(option)}
+                  accessibilityState={{ disabled: picker === 'category' && unavailableCategories.has(option) }}
                   onPress={() => {
                     if (selectedPickerValue === option) {
                       setPicker(null);
@@ -732,7 +736,7 @@ export default function PuzzlesScreen() {
                     setPicker(null);
                   }}
                   style={[styles.pickerOption, selectedPickerValue === option && styles.pickerOptionSelected]}>
-                  <Text style={[styles.pickerOptionText, selectedPickerValue === option && styles.pickerOptionTextSelected]}>{picker === 'promotion' ? promotionNames[option] : titleCase(option)}</Text>
+                  <Text style={[styles.pickerOptionText, selectedPickerValue === option && styles.pickerOptionTextSelected]}>{picker === 'promotion' ? promotionNames[option] : titleCase(option)}{picker === 'category' && unavailableCategories.has(option) ? ' — Unavailable from Lichess' : ''}</Text>
                 </Pressable>
               ))}
             </ScrollView>
